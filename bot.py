@@ -2144,8 +2144,9 @@ class DiscordBot:
                 return mal_user, None, f"{mal_user}'s MAL lists are private, so their profile can't be shown."
 
             # Remember the NSFW ratings seen, which rolls and trivia also use.
+            # Restricted entries have been redacted, so they're skipped.
             seen = [(medium, e['node']['id'], e['node']['title'], e['node'].get('nsfw', 'gray'))
-                    for medium, entries in lists.items() if entries for e in entries]
+                    for medium, entries in lists.items() if entries for e in entries if e['node']]
             if seen:
                 await mal_man.store_series(seen)
 

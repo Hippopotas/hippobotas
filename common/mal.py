@@ -38,6 +38,21 @@ LIST_STATUSES = {'anime': ('watching', 'completed'),
 MAL_DOWN_MSG = "Couldn't reach MAL right now. Please try again later."
 # Fields wanted for every entry when reading a whole list for a profile.
 PROFILE_FIELDS = 'list_status,nsfw'
+# The only parts of a restricted (not fully SFW) entry that profile cards
+# keep: enough for the raw counts, and nothing that identifies the series.
+RESTRICTED_KEPT_STATUS = ('status', 'score', 'num_episodes_watched', 'num_chapters_read')
+
+
+def redact_restricted(entry):
+    '''
+    A list entry as profile cards may use it. Restricted series keep only
+    their raw list numbers; their node (title, ID, picture) is emptied, so
+    nothing downstream can show or store them.
+    '''
+    if entry.get('node', {}).get('nsfw') == 'white':
+        return entry
+    status = entry.get('list_status') or {}
+    return {'node': {}, 'list_status': {k: status[k] for k in RESTRICTED_KEPT_STATUS if k in status}}
 
 
 def mal_url_info(url):
@@ -409,21 +424,25 @@ class MalManager(ApiManager):
     async def fetch_full_list(self, mal_user, medium):
         '''
         Every entry of a user's anime or manga list, with their status,
-        score and progress.
+        score and progress. Restricted series are included (MAL leaves them
+        out unless asked) so the counts match the website, but only as
+        their raw numbers: see redact_restricted.
 
         Returns (status code, entries); entries is None on failure.
         '''
-        url = f'{const.MAL_API}users/{mal_user}/{medium}list?limit=1000&fields={PROFILE_FIELDS}'
+        url = f'{const.MAL_API}users/{mal_user}/{medium}list?limit=1000&nsfw=true&fields={PROFILE_FIELDS}'
         entries = []
         while url:
             code, list_data = await self.api_request(url)
             if code != 200 or 'data' not in list_data:
                 return code, None
-            entries.extend(list_data['data'])
+            entries.extend(redact_restricted(e) for e in list_data['data'])
 
             url = list_data.get('paging', {}).get('next')
             if url and 'fields=' not in url:
                 url += f'&fields={PROFILE_FIELDS}'
+            if url and 'nsfw=' not in url:
+                url += '&nsfw=true'
         return 200, entries
 
 
@@ -491,8 +510,9 @@ class MalManager(ApiManager):
             return f"{mal_user}'s MAL lists are private, so their profile can't be shown."
 
         # Remember the NSFW ratings seen, which rolls and trivia also use.
+        # Restricted entries have been redacted, so they're skipped.
         seen = [(medium, e['node']['id'], e['node']['title'], e['node'].get('nsfw', 'gray'))
-                for medium, entries in lists.items() if entries for e in entries]
+                for medium, entries in lists.items() if entries for e in entries if e['node']]
         if seen:
             await self.store_series(seen)
 
